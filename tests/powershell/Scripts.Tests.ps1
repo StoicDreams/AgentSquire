@@ -497,6 +497,16 @@ globalThis.result = addTogether(2, 3);
         $result.Code | Should -Be 0 -Because $result.Output
         $result.Output | Should -MatchExactly (Text 'No CSS or JavaScript files to minify')
     }
+
+    It 'a site in a folder named with [ ] in it is found as a site, its folders never read as wildcards' {
+        # (2026-12-10: Test-Path read the folder's [ ] as a wildcard, found no webapp folder, and looked in the wrong ones)
+        $dir = New-TempFolder -Name 'a [b] c'
+        Copy-Item -LiteralPath (Join-Path $scripts 'Minify.ps1') -Destination (Join-Path $dir 'PowerShell' 'Minify.ps1')
+        Write-File $dir 'webapp/wc/readme.txt' 'x'
+        $result = Invoke-Script $dir (Join-Path $dir 'PowerShell' 'Minify.ps1')
+        $result.Code | Should -Be 0 -Because $result.Output
+        $result.Output | Should -MatchExactly (Text 'No CSS or JavaScript files to minify in webapp/wc, webapp/root_files, webapp/css.')
+    }
 }
 
 Describe 'IncrementVersion.ps1' {
