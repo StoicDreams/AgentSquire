@@ -5,6 +5,7 @@ Minifies the project's CSS and JavaScript, writing each `name.js` to `name.min.j
 .DESCRIPTION
 Uses esbuild, which is downloaded from the npm registry into a folder for your user, so Node.js is not needed.
 Each run checks for a newer esbuild first, and keeps using the one it has when the registry cannot be reached.
+To use an esbuild of your own instead, set ESBUILD_BINARY_PATH to it, as esbuild's npm package allows.
 Works on Windows, macOS, and Linux with PowerShell 7.
 
 .PARAMETER Path
@@ -39,6 +40,11 @@ function Get-EsbuildPackage {
 
 <# Returns the path to the latest esbuild, downloading it when this computer does not have it yet. #>
 function Get-Esbuild {
+    if ($env:ESBUILD_BINARY_PATH) {
+        $own = [System.IO.Path]::GetFullPath($env:ESBUILD_BINARY_PATH, $startedIn)
+        if (-not (Test-Path -LiteralPath $own -PathType Leaf)) { throw "ESBUILD_BINARY_PATH is set to $own, which is not a file." }
+        return $own
+    }
     $package = Get-EsbuildPackage
     $toolsDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'StoicDreams/esbuild'
     New-Item -ItemType Directory -Force -Path ([WildcardPattern]::Escape($toolsDir)) | Out-Null
