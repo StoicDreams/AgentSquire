@@ -33,6 +33,10 @@ BeforeAll {
     # and Publish's, are left out, so a script never behaves differently on CI, in a full run, or beside other tests.
     $RunSettings = @('CI', 'GITHUB_ACTIONS', 'PW_NO_CACHE', 'PW_WORKERS', 'PW_NICE', 'PW_TEST_CACHE_ROOT', 'LIVE_CDN_CACHE', 'WEBUI_CDN_ROOT', 'TASKPROXY_CDN', 'ESBUILD_BINARY_PATH')
 
+    <# Output with PowerShell's error lines that wrap (`     | …` after the first) joined to the line before, so a message is
+    matched whole however wide the terminal running the tests is (2026-12-11: one split across two lines in a narrow
+    one). #>
+    function Join-Wrapped([string]$Text) { $Text -replace '\r?\n[ \t]*(?:\x1b\[[0-9;]*m)*\|[ \t]*(?:\x1b\[[0-9;]*m)*(?=\S)', ' ' }
     <# Runs a program to its end, with the environment above plus these values, and gives its exit code and output. #>
     function Invoke-Program([string]$File, [string[]]$Arguments = @(), [string]$WorkingDirectory, [hashtable]$Environment = @{}) {
         $info = [System.Diagnostics.ProcessStartInfo]::new($File)
@@ -54,7 +58,7 @@ BeforeAll {
             throw "$File $($Arguments -join ' ') was still running after 3 minutes."
         }
         $process.WaitForExit()
-        [pscustomobject]@{ Code = $process.ExitCode; Output = $output.Result + $errors.Result }
+        [pscustomobject]@{ Code = $process.ExitCode; Output = (Join-Wrapped ($output.Result + $errors.Result)) }
     }
     function Invoke-Script([string]$WorkingDirectory, [string]$Script, [string[]]$Arguments = @(), [hashtable]$Environment = @{}) {
         Invoke-Program 'pwsh' (@('-NoProfile', '-NonInteractive', '-File', $Script) + $Arguments) $WorkingDirectory $Environment
@@ -111,6 +115,12 @@ param([switch]$major, [switch]$minor)
 if ($env:PUBLISH_SAY -eq '{name}') { & (Get-Process -Id $PID).Path -NoProfile -Command "'{name} printed this'" }
 if ($env:PUBLISH_FAIL -eq '{name}') { exit 3 }
 if ($env:PUBLISH_THROW -eq '{name}') { throw '{name} broke' }
+# (Waits for another step to start, so it passes only beside it)
+if ($env:PUBLISH_MEET -eq '{name}') {
+    $until = (Get-Date).AddSeconds(60)
+    while (-not ((Get-Content -LiteralPath $env:PUBLISH_LOG -Raw) -match "(?m)^$env:PUBLISH_MEET_WITH") -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+    if (-not ((Get-Content -LiteralPath $env:PUBLISH_LOG -Raw) -match "(?m)^$env:PUBLISH_MEET_WITH")) { exit 4 }
+}
 '@.Replace('{name}', $Name)
         }
         # What builds the files the tests check, then the version, which changes only once everything has passed.
@@ -132,6 +142,18 @@ if ($env:PUBLISH_THROW -eq '{name}') { throw '{name} broke' }
         }
         # A package.json whose test scripts only write to the log, or fail.
         function Get-LogLine([string]$Name) { "node -e `"require('fs').appendFileSync(process.env.PUBLISH_LOG, '$Name' + require('os').EOL)`"" }
+        # One that logs its name, then waits for another's to be logged (failing after a minute without it), so it
+        # passes only when the two run at once.
+        function Get-MeetLine([string]$Name, [string]$Other) {
+            "node -e `"const fs = require('fs'); fs.appendFileSync(process.env.PUBLISH_LOG, '$Name' + require('os').EOL); const until = Date.now() + 60000; (function wait() { if (new RegExp('^$Other', 'm').test(fs.readFileSync(process.env.PUBLISH_LOG, 'utf8'))) return; if (Date.now() > until) process.exit(5); setTimeout(wait, 50); })();`""
+        }
+        # The order the steps ran in, those run at once (`$Together`) in name order where they come
+        function Get-Order([string[]]$Ran, [string[]]$Together) {
+            $first = [Array]::FindIndex([string[]]$Ran, [Predicate[string]] { param($r) $Together -contains $r })
+            if ($first -lt 0) { return $Ran -join ', ' }
+            $group = @($Ran[$first..($first + $Together.Count - 1)] | Sort-Object)
+            (@($Ran | Select-Object -First $first) + $group + @($Ran | Select-Object -Skip ($first + $Together.Count))) -join ', '
+        }
         function Get-PackageJson([hashtable]$Commands) { @{ 'package.json' = (@{ name = 'publish-tests'; private = $true; scripts = $Commands } | ConvertTo-Json) } }
         $scriptTests = @{ 'tests/powershell/Example.Tests.ps1' = '' }
         # A site that captures screenshots has PowerShell/screenshots.ps1, and Publish runs it to update them.
@@ -202,11 +224,30 @@ if ($env:PUBLISH_THROW -eq '{name}') { throw '{name} broke' }
         $ignored | Should -Contain '/.logs/'
     }
 
-    It "runs the scripts' tests first of the tests, once the files they test are ready, and before the version changes" {
-        $result = Invoke-Publish -Files (Join-Env $scriptTests, (Get-PackageJson @{ test = (Get-LogLine 'npm-test') }))
+    It "runs the scripts' tests and the UI tests at once, once the files they test are ready, and before the version changes" {
+        $result = Invoke-Publish -Environment @{ PUBLISH_MEET = 'TestScripts'; PUBLISH_MEET_WITH = 'npm-test' } -Files (Join-Env $scriptTests, (Get-PackageJson @{ test = (Get-MeetLine 'npm-test' 'TestScripts') }))
         $result.Code | Should -Be 0 -Because $result.Output
-        $result.Ran -join ', ' | Should -Be (($before + 'TestScripts', 'npm-test', 'IncrementVersion') -join ', ')
+        Get-Order $result.Ran @('TestScripts', 'npm-test') | Should -Be (($before + 'npm-test', 'TestScripts', 'IncrementVersion') -join ', ')
         $result.Lines | Where-Object { $_.StartsWith('TestScripts') } | Should -MatchExactly (Text "in=$($result.Dir)")
+    }
+
+    It 'runs the unit tests and the browser tests at once when the tests are the one then the other' {
+        $unit = Get-MeetLine 'unit' 'browser'
+        $browser = Get-MeetLine 'browser' 'unit'
+        $result = Invoke-Publish -Files (Get-PackageJson @{ test = "$unit && $browser"; 'test:unit' = $unit; 'test:browser' = $browser })
+        $result.Code | Should -Be 0 -Because $result.Output
+        Get-Order $result.Ran @('unit', 'browser') | Should -Be (($before + 'browser', 'unit', 'IncrementVersion') -join ', ')
+        $result.Output | Should -MatchExactly (Text '== Run the unit tests')
+        $result.Output | Should -MatchExactly (Text '== Run the browser tests')
+    }
+
+    It 'every check that failed is named, the others still run, and the version is left alone' {
+        $result = Invoke-Publish -Environment @{ PUBLISH_FAIL = 'TestScripts' } -Files (Join-Env $scriptTests, (Get-PackageJson @{ test = "$(Get-LogLine 'npm-test') && node -e `"process.exit(2)`"" }))
+        $result.Code | Should -Not -Be 0
+        $result.Ran | Should -Contain 'npm-test'
+        $result.Ran | Should -Not -Contain 'IncrementVersion'
+        $result.Output | Should -MatchExactly (Text "Run the scripts' tests failed with exit code 3.")
+        $result.Output | Should -MatchExactly (Text 'Run the UI tests failed with exit code 2.')
     }
 
     It "failing scripts' tests make Publish fail, before the version" {
@@ -265,7 +306,9 @@ if ($env:PUBLISH_THROW -eq '{name}') { throw '{name} broke' }
             $failed = Invoke-Publish -Environment (& $cargo $true) -Files $files
             $failed.Code | Should -Not -Be 0
             $failed.Output | Should -MatchExactly (Text "Run the native app's tests failed")
-            $failed.Ran -join ', ' | Should -Be (($before + 'cargo') -join ', ')
+            # (The Rust tests run at once, so each of them ran, and failed)
+            @($failed.Ran | Select-Object -Skip $before.Count | Select-Object -Unique) | Should -Be @('cargo')
+            ($failed.Ran | Select-Object -First $before.Count) -join ', ' | Should -Be ($before -join ', ')
         }
     }
 
@@ -573,6 +616,52 @@ Describe 'TestScripts.ps1' {
         $result.Code | Should -Be 0 -Because $result.Output
         $result.Output | Should -MatchExactly (Text 'Tests Passed: 1,')
     }
+
+    It 'shares the tests out into parts that run at once, each in a PowerShell of its own' {
+        $dir = New-TempFolder
+        Copy-Item -LiteralPath (Join-Path $scripts 'TestScripts.ps1') -Destination (Join-Path $dir 'PowerShell' 'TestScripts.ps1')
+        # (Each test waits for the other to start, so they pass only when they run at the same time)
+        $meet = Join-Path $dir 'meet'
+        New-Item -ItemType Directory -Path $meet | Out-Null
+        foreach ($name in 'One', 'Two') {
+            $other = if ($name -eq 'One') { 'Two' } else { 'One' }
+            Write-File $dir "tests/powershell/$name.Tests.ps1" @"
+Describe '$name' {
+    It 'runs beside the other' {
+        Set-Content -LiteralPath '$meet/$name' -Value `$PID
+        `$until = (Get-Date).AddSeconds(60)
+        while (-not (Test-Path -LiteralPath '$meet/$other') -and (Get-Date) -lt `$until) { Start-Sleep -Milliseconds 50 }
+        Test-Path -LiteralPath '$meet/$other' | Should -BeTrue
+    }
+}
+"@
+        }
+        $result = Invoke-Script $dir (Join-Path $dir 'PowerShell' 'TestScripts.ps1') @('-Parts', '2')
+        $result.Code | Should -Be 0 -Because $result.Output
+        $result.Output | Should -MatchExactly (Text 'Tests Passed: 2, Failed: 0, Skipped: 0, in 2 parts')
+        (Get-Content -LiteralPath "$meet/One") | Should -Not -Be (Get-Content -LiteralPath "$meet/Two")
+    }
+
+    It 'a failing test fails the run, and the other parts still run and are shown' {
+        $dir = New-TempFolder
+        Copy-Item -LiteralPath (Join-Path $scripts 'TestScripts.ps1') -Destination (Join-Path $dir 'PowerShell' 'TestScripts.ps1')
+        Write-File $dir 'tests/powershell/Good.Tests.ps1' "Describe 'good' { It 'passes' { 1 | Should -Be 1 } }`n"
+        Write-File $dir 'tests/powershell/Bad.Tests.ps1' "Describe 'bad' { It 'fails' { 1 | Should -Be 2 } }`n"
+        $result = Invoke-Script $dir (Join-Path $dir 'PowerShell' 'TestScripts.ps1') @('-Parts', '2')
+        $result.Code | Should -Not -Be 0 -Because $result.Output
+        $result.Output | Should -MatchExactly (Text 'Tests Passed: 1, Failed: 1, Skipped: 0, in 2 parts')
+        $result.Output | Should -MatchExactly (Text '[+] passes')
+    }
+
+    It "a file whose tests can't be found fails the run with its error" {
+        $dir = New-TempFolder
+        Copy-Item -LiteralPath (Join-Path $scripts 'TestScripts.ps1') -Destination (Join-Path $dir 'PowerShell' 'TestScripts.ps1')
+        Write-File $dir 'tests/powershell/Good.Tests.ps1' "Describe 'good' { It 'passes' { 1 | Should -Be 1 } }`n"
+        Write-File $dir 'tests/powershell/Broken.Tests.ps1' "Describe 'broken' { throw 'cannot set up' }`n"
+        $result = Invoke-Script $dir (Join-Path $dir 'PowerShell' 'TestScripts.ps1')
+        $result.Code | Should -Not -Be 0 -Because $result.Output
+        $result.Output | Should -MatchExactly (Text 'cannot set up')
+    }
 }
 
 Describe 'StressTests.ps1' {
@@ -821,5 +910,16 @@ Describe 'StressTests.ps1 with Rust tests' {
         $result.Code | Should -Not -Be 0
         $result.Output | Should -MatchExactly (Text 'Some Rust tests failed under load.')
         $result.Output | Should -MatchExactly (Text 'app::tests::flaky failed 6 of 6 runs')
+    }
+}
+
+Describe "The tests' own helpers" {
+    It "joins PowerShell's wrapped error lines, so a message is matched whole whatever the terminal's width" {
+        $esc = [char]27
+        $wrapped = "Exception: /tmp/x/Minify.ps1:45`n$esc[36;1mLine |$esc[0m`n     | $esc[31;1mESBUILD_BINARY_PATH is set to`n     | /tmp/scripts-tests-zw7hrW/no-esbuild, which is not a`n     | file.$esc[0m`nnext line`n"
+        $joined = Join-Wrapped $wrapped
+        $joined | Should -MatchExactly (Text 'ESBUILD_BINARY_PATH is set to /tmp/scripts-tests-zw7hrW/no-esbuild, which is not a file.')
+        $joined | Should -MatchExactly "(?m)^next line$"
+        Join-Wrapped "a | b`nc" | Should -BeExactly "a | b`nc"
     }
 }

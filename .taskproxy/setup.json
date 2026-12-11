@@ -34,7 +34,8 @@
         "PowerShell/Publish.ps1",
         "PowerShell/RunLocal.ps1",
         "PowerShell/StressTests.ps1",
-        "PowerShell/screenshots.ps1"
+        "PowerShell/screenshots.ps1",
+        "tests/powershell/Scripts.Tests.ps1"
       ]
     },
     {
