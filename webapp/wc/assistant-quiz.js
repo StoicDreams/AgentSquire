@@ -53,7 +53,7 @@
      * Facts here were checked in November 2026. Recheck them when the assistants change.
      */
     const RULES = [
-        { when: a => true, points: { chatgpt: 1 }, reasons: { chatgpt: 'It is the most widely used assistant, so help and how-to guides are easy to find.' } },
+        { when: () => true, points: { chatgpt: 1 }, reasons: { chatgpt: 'It is the most widely used assistant, so help and how-to guides are easy to find.' } },
         { when: a => a.apps === 'google', points: { gemini: 3 }, reasons: { gemini: GOOGLE } },
         { when: a => a.apps === 'microsoft', points: { copilot: 3 }, reasons: { copilot: MICROSOFT } },
         { when: a => a.apps === 'mix', points: { gemini: 1, copilot: 1 }, reasons: { gemini: GOOGLE, copilot: MICROSOFT } },
@@ -71,7 +71,7 @@
     function rankAssistants(answers) {
         const scores = Object.fromEntries(Object.keys(ASSISTANTS).map(key => [key, { key, points: 0, reasons: [] }]));
         RULES.filter(rule => rule.when(answers)).forEach(rule => {
-            Object.entries(rule.points).forEach(([key, points]) => scores[key].points += points);
+            Object.entries(rule.points).forEach(([key, points]) => { scores[key].points += points; });
             Object.entries(rule.reasons).forEach(([key, reason]) => {
                 if (!scores[key].reasons.includes(reason)) scores[key].reasons.push(reason);
             });
@@ -113,7 +113,7 @@
         },
         answers() {
             const answers = {};
-            Object.entries(this._groups).forEach(([key, set]) => answers[key] = set.querySelector('input:checked')?.value || '');
+            Object.entries(this._groups).forEach(([key, set]) => { answers[key] = set.querySelector('input:checked')?.value || ''; });
             return answers;
         },
         update() {
@@ -137,7 +137,7 @@
             }
             const card = webui.create('webui-card', { name: `Try ${top.name} first`, avatar: 'compass', theme: 'primary', class: 'quiz-best' });
             const reasons = webui.create('ul');
-            best.reasons.forEach(reason => reasons.append(webui.create('li', { text: reason })));
+            best.reasons.forEach(reason => { reasons.append(webui.create('li', { text: reason })); });
             card.append(reasons, webui.create('p', { class: 'quiz-next', text: [`Also worth a try: ${ASSISTANTS[next.key].name}.`, next.reasons[0] || ''].join(' ').trim() }));
             parts.push(card);
             const setUp = webui.create('p');

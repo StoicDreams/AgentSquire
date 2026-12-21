@@ -66,7 +66,7 @@
         const respond = [];
         if (TONES[answers.tone]) respond.push(TONES[answers.tone]);
         if (LENGTHS[answers.length]) respond.push(LENGTHS[answers.length]);
-        HABITS.filter(([key]) => answers.habits?.includes(key)).forEach(([, text]) => respond.push(text));
+        HABITS.filter(([key]) => answers.habits?.includes(key)).forEach(([, text]) => { respond.push(text); });
         const avoid = clean(answers.avoid);
         if (avoid) respond.push(sentence(`Please avoid ${avoid.replace(/^(please )?avoid /i, '')}`));
 

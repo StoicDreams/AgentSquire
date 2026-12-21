@@ -198,7 +198,7 @@ Suggest a day-by-day plan at a relaxed pace, grouping places that are close toge
                 if (picked && picked !== t._recipe) t.showRecipe(picked);
             }
             const answers = {};
-            Object.entries(t._fields).forEach(([key, field]) => answers[key] = field.value);
+            Object.entries(t._fields).forEach(([key, field]) => { answers[key] = field.value; });
             const text = buildPrompt(t._recipe, answers);
             if (text === t._last) return;
             t._last = text;
