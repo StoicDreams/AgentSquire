@@ -3,7 +3,7 @@
  * A short summary of the risks of using AI in a webui-quote, shown in the footer of every page, with a link to the full page as its cite.
  * Authored by Erik Gassler - Stoic Dreams
  * Copyright © 2026 Stoic Dreams - https://www.stoicdreams.com
- * Licensed under the MIT license - https://github.com/StoicDreams/MyFiCDN/blob/main/LICENSE
+ * Licensed under the MIT license or the Apache License 2.0, at your option - https://github.com/StoicDreams/AgentSquire#license
  */
 "use strict"
 {
