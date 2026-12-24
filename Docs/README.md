@@ -1,6 +1,6 @@
 # Agent Squire
 
-[Version: 0.1.64](https://github.com/StoicDreams/AgentSquire)
+[Version: 0.1.65](https://github.com/StoicDreams/AgentSquire)
 
 [WebUI](https://github.com/StoicDreams/WebUI)
 
